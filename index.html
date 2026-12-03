@@ -117,6 +117,9 @@ h1{position:relative;margin:22px 0 20px;font-family:var(--display);font-weight:9
 @media (hover:hover){.btn.primary:hover{background:var(--ink);color:var(--acid)}}
 .btn.quiet{border-width:1.5px}
 .btn.danger{border-color:var(--red);color:var(--red)}
+.planned{display:inline-block;margin-top:3px;color:var(--ink);border:1.5px solid var(--ink);padding:1px 5px}
+.row.was .title{opacity:.5}
+.pickinfo{margin:0;font-family:var(--entry);font-size:1.5rem;line-height:1.1;text-transform:uppercase}
 .row.fixed .row-main{cursor:default}
 .row.fixed .title{opacity:.8}
 
@@ -229,11 +232,13 @@ label textarea{min-height:64px;resize:vertical}
 <dialog id="formDlg">
   <form class="sheet" id="form" method="dialog">
     <h2 id="formTitle">Neue Idee</h2>
-    <div class="emoji-row">
+    <p class="pickinfo" id="fInfo" hidden></p>
+    <label id="gPick" hidden>Aus der Ideenliste<select id="fI"></select></label>
+    <div class="emoji-row" id="gMain">
       <label>Was<input id="fT" required maxlength="120" placeholder="z.B. Zen Beach Sunset" autocomplete="off"></label>
       <label>Emoji<input id="fE" maxlength="8" placeholder="auto" autocomplete="off"></label>
     </div>
-    <div>
+    <div id="gPlace">
       <div class="lbl" id="fPl">Wo</div>
       <div class="segctl" id="fP" role="group" aria-labelledby="fPl">
         <button type="button" data-p="bkk">Bangkok</button>
@@ -241,15 +246,15 @@ label textarea{min-height:64px;resize:vertical}
         <button type="button" data-p="x">Anderswo</button>
       </div>
     </div>
-    <label>Kategorie<select id="fC"></select></label>
-    <div class="two">
+    <label id="gCat">Kategorie<select id="fC"></select></label>
+    <div class="two" id="gWhen">
       <label>Tag<select id="fD"></select></label>
       <label>Zeit<input id="fZ" maxlength="40" placeholder="ca. 19:00" autocomplete="off"></label>
     </div>
-    <label>Link<input id="fL" inputmode="url" maxlength="500" placeholder="Website, Instagram, Reel" autocomplete="off"></label>
-    <label>Standort<input id="fM" inputmode="url" maxlength="500" placeholder="Google Maps Link" autocomplete="off"></label>
-    <label>Notiz<textarea id="fN" maxlength="600"></textarea></label>
-    <label class="check"><input type="checkbox" id="fS">Must-do</label>
+    <label id="gLink">Link<input id="fL" inputmode="url" maxlength="500" placeholder="Website, Instagram, Reel" autocomplete="off"></label>
+    <label id="gMaps">Standort<input id="fM" inputmode="url" maxlength="500" placeholder="Google Maps Link" autocomplete="off"></label>
+    <label id="gNote">Notiz<textarea id="fN" maxlength="600"></textarea></label>
+    <label class="check" id="gMust"><input type="checkbox" id="fS">Must-do</label>
     <div class="sheet-acts">
       <button class="btn danger left" type="button" id="fDel" hidden>Löschen</button>
       <button class="btn quiet" type="button" id="fCancel">Abbrechen</button>
@@ -278,10 +283,13 @@ const CATS = [
   { id: "trip", name: "Ausflug", e: "🚤" },
   { id: "sport", name: "Sport & Wellness", e: "🏋🏻" },
   { id: "culture", name: "Markt & Kultur", e: "🎨" },
+  { id: "shopping", name: "Shopping", e: "🛍️" },
+  { id: "care", name: "Beauty & Massage", e: "💈" },
+  { id: "daily", name: "Daily", e: "📌" },
   { id: "work", name: "Work", e: "💻" },
   { id: "misc", name: "Sonstiges", e: "✨" }
 ];
-const TRIP = { start: "2026-12-22", end: "2027-01-13", islandFrom: "2027-01-02" };
+const TRIP = { start: "2026-12-05", end: "2027-01-13", islandFrom: "2027-01-02" };
 const FIXED = [];
 /* ======================================= */
 
@@ -327,7 +335,7 @@ function ls(key, val) {
 const state = {
   items: {},
   me: PEOPLE.includes(ls("th_me")) ? ls("th_me") : "",
-  tab: today() >= TRIP.start && today() <= TRIP.end ? "plan" : "ideas",
+  tab: ls("th_tab") === "plan" ? "plan" : "ideas",
   fPlace: "all",
   fCat: "all",
   open: new Set()
@@ -431,18 +439,28 @@ function toggleVote(id) {
 }
 
 /* ---------- Anzeige ---------- */
+let SCHED = {}, armedId = null;
+function computeSched() {
+  SCHED = {};
+  for (const i of allItems()) if (i.d && i.src) (SCHED[i.src] = SCHED[i.src] || []).push(i.d);
+  for (const k in SCHED) SCHED[k].sort();
+}
+function isLinked(it) { const src = it.src && state.items[it.src]; return !!(src && src.t && !src.d); }
 function row(it, inPlan) {
   const v = votes(it);
+  const sched = inPlan ? [] : (SCHED[it.id] || []);
   const isOpen = state.open.has(it.id);
   const meta = h("span", { class: "meta" });
   if (inPlan) {
     if (it.z) meta.append(h("span", { class: "time" }, it.z));
   } else {
     meta.append(cat(it.c).name + (state.fPlace === "all" && it.p ? ", " + PLACES[it.p] : ""));
+    if (sched.length) meta.append(h("br"), h("span", { class: "planned" },
+      "✓ geplant " + sched.slice(0, 3).map(dayShort).join(", ") + (sched.length > 3 ? " +" + (sched.length - 3) : "")));
   }
   const main = h("button", {
     class: "row-main", type: "button", "aria-expanded": String(isOpen),
-    onclick: () => { isOpen ? state.open.delete(it.id) : state.open.add(it.id); render(); }
+    onclick: () => { armedId = null; isOpen ? state.open.delete(it.id) : state.open.add(it.id); render(); }
   },
     h("span", { class: "emo", "aria-hidden": "true" }, emo(it)),
     h("span", { class: "txt" }, h("span", { class: "title" }, it.t, it.s ? h("span", { class: "mustnote" }, "must do!") : null), meta.childNodes.length ? meta : null)
@@ -453,7 +471,7 @@ function row(it, inPlan) {
     "aria-label": mine ? "Ich bin doch nicht dabei" : "Ich bin dabei",
     onclick: () => toggleVote(it.id)
   }, "★ " + v.length);
-  const li = h("li", { class: "row" + (it.s ? " must" : "") }, main, vote);
+  const li = h("li", { class: "row" + (it.s ? " must" : "") + (sched.length ? " was" : "") }, main, vote);
   if (isOpen) {
     const link = safeUrl(it.l);
     li.append(h("div", { class: "detail" },
@@ -467,10 +485,15 @@ function row(it, inPlan) {
         (it.s ? ". Must-do" : "") +
         (it.by ? ". Eingetragen von " + it.by : "")),
       h("div", { class: "acts" },
-        inPlan
-          ? h("button", { class: "btn", type: "button", onclick: () => saveEdit(it.id, { d: null, z: null }) }, "Zurück zu den Ideen")
-          : h("button", { class: "btn primary", type: "button", onclick: () => openForm(it, { focusDay: true }) }, "Einplanen"),
-        h("button", { class: "btn", type: "button", onclick: () => openForm(it) }, "Bearbeiten")
+        !inPlan
+          ? h("button", { class: "btn primary", type: "button", onclick: () => openForm(it, { mode: "schedule" }) }, sched.length ? "Nochmal einplanen" : "Einplanen")
+          : isLinked(it)
+            ? h("button", { class: "btn", type: "button", onclick: () => {
+                if (armedId !== it.id) { armedId = it.id; render(); return; }
+                armedId = null; removeItem(it.id); toast("Aus dem Plan genommen. Die Idee bleibt in der Liste.");
+              } }, armedId === it.id ? "Wirklich entfernen?" : "Aus dem Plan nehmen")
+            : h("button", { class: "btn", type: "button", onclick: () => saveEdit(it.id, { d: null, z: null, src: null }) }, "Zurück zu den Ideen"),
+        h("button", { class: "btn", type: "button", onclick: () => openForm(it, { mode: inPlan ? "plan" : "idea" }) }, "Bearbeiten")
       )
     ));
   }
@@ -486,7 +509,7 @@ function renderStrip() {
     segs[placeOfDay(d)].push(h("button", {
       class: "cell" + (byDay.has(d) ? " has" : "") + (d === t ? " today" : "") + (d < t ? " past" : ""),
       type: "button", "data-d": d, "aria-label": WDL[dayWd(d)] + " " + dayNum(d) + ".",
-      onclick: () => { state.tab = "plan"; render(); const el = $("day-" + d); if (el) el.scrollIntoView({ block: "start" }); }
+      onclick: () => { setTab("plan"); const el = $("day-" + d); if (el) el.scrollIntoView({ block: "start" }); }
     }, h("small", null, WD[dayWd(d)]), h("b", null, dayNum(d))));
   }
   const strip = $("strip");
@@ -514,7 +537,7 @@ function renderIdeas() {
   const list = all
     .filter(i => state.fPlace === "all" || i.p === state.fPlace)
     .filter(i => state.fCat === "all" || cat(i.c).id === state.fCat)
-    .sort((a, b) => (b.s ? 1 : 0) - (a.s ? 1 : 0) || votes(b).length - votes(a).length || (a.ts || 0) - (b.ts || 0));
+    .sort((a, b) => (SCHED[a.id] ? 1 : 0) - (SCHED[b.id] ? 1 : 0) || (b.s ? 1 : 0) - (a.s ? 1 : 0) || votes(b).length - votes(a).length || (a.ts || 0) - (b.ts || 0));
   const box = $("ideas");
   if (!list.length) {
     box.replaceChildren(h("div", { class: "empty" },
@@ -562,6 +585,7 @@ function renderPlan() {
 }
 
 function render() {
+  computeSched();
   renderStrip();
   renderFilters();
   renderIdeas();
@@ -623,36 +647,68 @@ $("names").replaceChildren(...PEOPLE.map(n => h("button", {
 $("meBtn").addEventListener("click", () => askName());
 
 /* ---------- Formular ---------- */
-let editing = null, formPlace = "bkk", delArmed = false;
+/* Drei Modi: "idea" (Idee anlegen/bearbeiten), "plan" (Eintrag an einem Tag),
+   "schedule" (bestehende Idee einplanen: die Idee bleibt, im Plan entsteht eine Kopie). */
+let editing = null, formPlace = "bkk", delArmed = false, formMode = "idea", scheduleFrom = null, pickedSrc = null;
 $("fC").replaceChildren(...CATS.map(c => h("option", { value: c.id }, c.e + " " + c.name)));
-$("fD").replaceChildren(h("option", { value: "" }, "Offen"), ...DAYS.map(d => h("option", { value: d }, dayShort(d) + " " + PLACES[placeOfDay(d)])));
+$("fD").replaceChildren(...DAYS.map(d => h("option", { value: d }, dayShort(d) + " " + PLACES[placeOfDay(d)])));
+function defaultDay() { const t = today(); return DAYS.includes(t) ? t : (DAYS.find(d => d >= t) || DAYS[0]); }
 function setFormPlace(p) {
   formPlace = p;
   for (const b of $("fP").children) b.setAttribute("aria-pressed", String(b.dataset.p === p));
 }
 for (const b of $("fP").children) b.addEventListener("click", () => setFormPlace(b.dataset.p));
-$("fD").addEventListener("change", () => { if (!editing && $("fD").value) setFormPlace(placeOfDay($("fD").value)); });
-
-function openForm(it, opts) {
-  opts = opts || {};
-  if (!state.me) { askName(() => openForm(it, opts)); return; }
-  editing = it ? it.id : null;
-  delArmed = false;
-  $("formTitle").textContent = it ? (opts.focusDay ? "Einplanen" : "Bearbeiten") : (opts.d || state.tab === "plan" ? "Neuer Eintrag" : "Neue Idee");
+$("fD").addEventListener("change", () => { if (formMode === "plan" && !editing && !pickedSrc) setFormPlace(placeOfDay($("fD").value)); });
+function fillFields(it) {
   $("fT").value = it ? it.t : "";
   $("fE").value = it && it.e ? it.e : "";
-  $("fC").value = it ? cat(it.c).id : (state.fCat !== "all" ? state.fCat : "food");
-  $("fD").value = it && DAYS.includes(it.d) ? it.d : (opts.d || "");
-  $("fZ").value = it && it.z ? it.z : "";
   $("fL").value = it && it.l ? it.l : "";
   $("fM").value = it && it.m ? it.m : "";
   $("fN").value = it && it.n ? it.n : "";
   $("fS").checked = !!(it && it.s);
-  setFormPlace(it ? (it.p || "x") : (opts.d ? placeOfDay(opts.d) : (state.fPlace !== "all" ? state.fPlace : placeOfDay(today() > TRIP.start ? today() : TRIP.start))));
-  $("fDel").hidden = !it;
+}
+function copyVotes(it) { const w = {}; for (const n of votes(it)) w[n] = true; return Object.keys(w).length ? w : null; }
+$("fI").addEventListener("change", () => {
+  pickedSrc = $("fI").value || null;
+  const it = pickedSrc && state.items[pickedSrc];
+  if (!it) { pickedSrc = null; return; }
+  fillFields(it); $("fC").value = cat(it.c).id; setFormPlace(it.p || "x");
+});
+
+function openForm(it, opts) {
+  opts = opts || {};
+  if (!state.me) { askName(() => openForm(it, opts)); return; }
+  const mode = opts.mode || (it ? (it.d ? "plan" : "idea") : (opts.d || state.tab === "plan" ? "plan" : "idea"));
+  formMode = mode;
+  scheduleFrom = mode === "schedule" ? it.id : null;
+  editing = it && mode !== "schedule" ? it.id : null;
+  pickedSrc = null;
+  delArmed = false;
+  const day = it && DAYS.includes(it.d) ? it.d : (opts.d || defaultDay());
+  $("formTitle").textContent = mode === "schedule" ? ((SCHED[it.id] || []).length ? "Nochmal einplanen" : "Einplanen")
+    : editing ? "Bearbeiten" : (mode === "plan" ? "Neuer Eintrag" : "Neue Idee");
+  fillFields(it);
+  $("fC").value = it ? cat(it.c).id : (state.fCat !== "all" ? state.fCat : "food");
+  $("fD").value = day;
+  $("fZ").value = editing && it.z ? it.z : "";
+  setFormPlace(it ? (it.p || "x") : (mode === "plan" ? placeOfDay(day) : (state.fPlace !== "all" ? state.fPlace : "bkk")));
+  const sched = mode === "schedule";
+  for (const g of ["gMain", "gPlace", "gCat", "gLink", "gMaps", "gNote", "gMust"]) $(g).hidden = sched;
+  $("gWhen").hidden = mode === "idea";
+  $("fInfo").hidden = !sched;
+  $("fInfo").textContent = sched ? emo(it) + " " + it.t : "";
+  const pick = mode === "plan" && !editing;
+  $("gPick").hidden = !pick;
+  if (pick) {
+    const p = placeOfDay(day);
+    const ideas = allItems().filter(i => !i.d).sort((x, y) => (x.p === p ? 0 : 1) - (y.p === p ? 0 : 1) || x.t.localeCompare(y.t, "de"));
+    $("fI").replaceChildren(h("option", { value: "" }, "Neu schreiben"), ...ideas.map(i => h("option", { value: i.id }, emo(i) + " " + i.t)));
+    $("fI").value = "";
+  }
+  $("fDel").hidden = !editing;
   $("fDel").textContent = "Löschen";
   $("formDlg").showModal();
-  (opts.focusDay ? $("fD") : $("fT")).focus();
+  (sched ? $("fD") : $("fT")).focus();
 }
 $("fCancel").addEventListener("click", () => $("formDlg").close());
 $("fDel").addEventListener("click", () => {
@@ -661,24 +717,39 @@ $("fDel").addEventListener("click", () => {
 });
 $("form").addEventListener("submit", ev => {
   ev.preventDefault();
+  const d = $("fD").value, z = $("fZ").value.trim() || null;
+  if (formMode === "schedule") {
+    const src = state.items[scheduleFrom];
+    $("formDlg").close();
+    if (!src || !src.t) { toast("Diese Idee gibt es nicht mehr."); return; }
+    if (!d) return;
+    const copy = { d, z, src: scheduleFrom, w: copyVotes(src) };
+    for (const k of ["t", "e", "p", "c", "l", "m", "n", "s"]) copy[k] = src[k] === undefined ? null : src[k];
+    saveNew(copy);
+    toast("Eingeplant für " + dayShort(d) + ". Die Idee bleibt in der Liste.");
+    return;
+  }
   const t = $("fT").value.trim();
   if (!t) return;
-  const d = $("fD").value;
   const fields = {
     t,
     e: $("fE").value.trim() || null,
     p: formPlace,
     c: $("fC").value,
-    d: d || null,
-    z: d ? ($("fZ").value.trim() || null) : null,
     l: safeUrl($("fL").value) || null,
     m: safeUrl($("fM").value) || null,
     n: $("fN").value.trim() || null,
     s: $("fS").checked ? true : null
   };
+  if (formMode === "plan") { if (!d) return; fields.d = d; fields.z = z; }
   $("formDlg").close();
-  if (editing) saveEdit(editing, fields); else saveNew(fields);
-  toast(d ? "Eingeplant für " + dayShort(d) : "Gespeichert");
+  if (editing) saveEdit(editing, fields);
+  else {
+    const src = formMode === "plan" && pickedSrc && state.items[pickedSrc];
+    if (src) { fields.src = pickedSrc; fields.w = copyVotes(src); }
+    saveNew(fields);
+  }
+  toast(formMode === "plan" ? "Eingeplant für " + dayShort(d) : "Gespeichert");
 });
 
 /* ---------- Rasterstern ---------- */
@@ -722,8 +793,9 @@ $("form").addEventListener("submit", ev => {
 })();
 
 /* ---------- Start ---------- */
-$("tabIdeas").addEventListener("click", () => { state.tab = "ideas"; render(); });
-$("tabPlan").addEventListener("click", () => { state.tab = "plan"; render(); });
+function setTab(t) { state.tab = t; ls("th_tab", t); armedId = null; render(); }
+$("tabIdeas").addEventListener("click", () => setTab("ideas"));
+$("tabPlan").addEventListener("click", () => setTab("plan"));
 $("fab").addEventListener("click", () => openForm(null));
 $("copyAll").addEventListener("click", () => {
   const t = today();
